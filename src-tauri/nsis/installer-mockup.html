@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>GenHub 安装器预览 · 官方 logo 版</title>
+<style>
+  :root{
+    --bg:#0a0a0f; --bg2:#111119; --bg3:#1a1a28; --card:#151522;
+    --border:#3a3a5c; --accent:#00f0ff; --purple:#a855f7;
+    --text:#e4e4ed; --text2:#7a7a96;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;}
+  body{height:100vh;display:flex;align-items:center;justify-content:center;
+    background:#05060a;font-family:"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;}
+  .installer{
+    width:680px;height:480px;background:var(--bg);border:1px solid var(--border);
+    border-radius:16px;overflow:hidden;position:relative;
+    box-shadow:0 30px 90px rgba(0,0,0,.65), 0 0 0 1px rgba(0,240,255,.05);
+    display:flex;flex-direction:column;align-items:center;justify-content:center;
+    background:
+      radial-gradient(60% 50% at 50% 38%, rgba(0,240,255,.10), transparent 70%),
+      radial-gradient(50% 40% at 70% 70%, rgba(168,85,247,.10), transparent 70%),
+      var(--bg);
+  }
+  .center{display:flex;flex-direction:column;align-items:center;text-align:center;width:100%;padding:0 48px;}
+  .logo-wrap{margin-bottom:30px;display:flex;flex-direction:column;align-items:center;gap:18px;}
+  .logo{
+    width:220px;height:auto;
+    filter:drop-shadow(0 0 24px rgba(0,240,255,.18)) drop-shadow(0 0 36px rgba(168,85,247,.14));
+  }
+  .subtitle{font-size:15px;color:var(--text2);letter-spacing:1px;margin-bottom:44px;}
+  .progress-wrap{width:380px;max-width:80%;}
+  .bar{height:8px;border-radius:6px;background:#1a1a28;overflow:hidden;border:1px solid var(--border);}
+  .bar > i{display:block;height:100%;width:64%;border-radius:6px;
+    background:linear-gradient(90deg,var(--accent),var(--purple));
+    box-shadow:0 0 14px rgba(0,240,255,.5);}
+  .status{display:flex;justify-content:space-between;font-size:12px;color:var(--text2);margin-top:12px;}
+  .status b{color:var(--text);}
+  .footer{position:absolute;bottom:26px;display:flex;gap:14px;}
+  .btn{height:38px;padding:0 24px;border-radius:9px;font-size:13px;font-weight:700;cursor:pointer;border:1px solid transparent;}
+  .btn.primary{background:linear-gradient(135deg,var(--accent),var(--purple));color:#000;border:none;}
+  .btn.ghost{background:transparent;border:1px solid var(--border);color:var(--text2);}
+  .tag{position:absolute;top:20px;font-size:11px;color:var(--text2);letter-spacing:2px;}
+  .tag b{color:var(--accent);}
+</style>
+</head>
+<body>
+  <div class="installer">
+    <div class="tag"><b>GenHub</b> 安装程序 · v0.1.8</div>
+    <div class="center">
+      <div class="logo-wrap">
+        <svg class="logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 50">
+          <defs>
+            <linearGradient id="gh" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stop-color="#00f0ff"/>
+              <stop offset="100%" stop-color="#a855f7"/>
+            </linearGradient>
+          </defs>
+          <text x="0" y="38" font-family="Arial Black,sans-serif" font-size="36" font-weight="900" fill="url(#gh)">GenHub</text>
+        </svg>
+      </div>
+      <div class="subtitle">AI CLI 工具统一配置管理器</div>
+      <div class="progress-wrap">
+        <div class="bar"><i></i></div>
+        <div class="status"><span>正在安装 <b>GenHub</b> …</span><span><b>64%</b></span></div>
+      </div>
+    </div>
+    <div class="footer">
+      <button class="btn ghost">取消</button>
+      <button class="btn primary">安装</button>
+    </div>
+  </div>
+</body>
+</html>

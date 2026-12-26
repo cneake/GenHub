@@ -1,0 +1,19 @@
+{
+  "id": "demo",
+  "name": "示例插件 Demo",
+  "version": "0.0.1",
+  "capabilities": ["demo.greet"],
+  "entry": "python",
+  "args": ["plugin.py"],
+  "tools": [
+    {
+      "name": "demo_hello",
+      "description": "向指定名字问好（示例工具）",
+      "parameters": {
+        "type": "object",
+        "properties": { "name": { "type": "string", "description": "被问候的人" } },
+        "required": ["name"]
+      }
+    }
+  ]
+}

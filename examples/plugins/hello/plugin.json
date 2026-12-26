@@ -1,0 +1,14 @@
+{
+  "id": "hello",
+  "name": "最简示例 Hello",
+  "version": "0.0.1",
+  "entry": "python",
+  "args": ["plugin.py"],
+  "tools": [
+    {
+      "name": "say_hi",
+      "description": "说一句 hello（最简示例工具）",
+      "parameters": { "type": "object", "properties": {}, "required": [] }
+    }
+  ]
+}

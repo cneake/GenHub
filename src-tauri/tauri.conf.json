@@ -1,0 +1,67 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "GenHub",
+  "version": "0.2.3",
+  "identifier": "com.genhub.app",
+  "build": {
+    "frontendDist": "./dist",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "pnpm build",
+    "beforeDevCommand": "pnpm dev"
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "createUpdaterArtifacts": true,
+    "resources": ["../skills.json"],
+    "icon": [
+      "icons/genhub-icon.ico",
+      "icons/icon.png"
+    ],
+    "windows": {
+      "wix": {
+        "language": "zh-CN"
+      },
+      "nsis": {
+        "installMode": "both",
+        "languages": [
+          "SimpChinese"
+        ],
+        "installerIcon": "icons/genhub-icon.ico",
+        "uninstallerIcon": "icons/genhub-icon.ico",
+        "headerImage": "nsis/brand-header.bmp",
+        "sidebarImage": "nsis/brand-sidebar.bmp",
+        "customLanguageFiles": {
+          "SimpChinese": "nsis/custom-lang.nsh"
+        },
+        "installerHooks": "nsis/installer-hooks.nsh"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IERFQzI2RkM0N0I2QzYwQkEKUldTNllHeDd4Ry9DM251MEFwVFVwOXduNUt0SjRQbkJIQ3hxK1ZkZmtpdCt3YzZvVTlCK1A4ZjEK",
+      "endpoints": [
+        "https://agent.eake.cn/wp-content/downloads/latest.json"
+      ]
+    }
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "GenHub",
+        "width": 1100,
+        "height": 720,
+        "resizable": true,
+        "fullscreen": false,
+        "center": true,
+        "visible": true,
+        "devtools": false,
+        "backgroundColor": "#0a0a0f"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self' https://* http://localhost:* http://127.0.0.1:* ws://*; font-src 'self' data:; worker-src 'self' blob:; frame-src 'self' http://localhost:* http://127.0.0.1:* https://localhost:*"
+    }
+  }
+}
