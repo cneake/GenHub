@@ -15,6 +15,7 @@ import ErrorBoundary from './components/ErrorBoundary';
 import Terminal from './components/Terminal';
 import TerminalManager from './components/TerminalManager';
 import BundledSkillsPanel from './components/BundledSkillsPanel';
+import FreeQuotaPanel from './components/FreeQuotaPanel';
 import ChatSidebar from './components/ChatSidebar';
 import ChatMain from './components/ChatMain';
 import PreviewTab from './components/PreviewTab';
@@ -200,6 +201,7 @@ function App() {
   const [addProviderOpen, setAddProviderOpen] = useState(false);
   const [skillsModalOpen, setSkillsModalOpen] = useState(false);
   const [bundledSkillsOpen, setBundledSkillsOpen] = useState(false);
+  const [freeQuotaOpen, setFreeQuotaOpen] = useState(false);
   const [mcpModalOpen, setMcpModalOpen] = useState(false);
   const [mcpToolCount, setMcpToolCount] = useState(0);
   const [auditOpen, setAuditOpen] = useState(false);
@@ -400,6 +402,7 @@ function App() {
       { id: 'recent', label: t('sidebar.recentAlt') },
     ]},
     { id: 'model', label: t('sidebar.model'), children: [
+      { id: 'free-quota', label: t('sidebar.freeQuota') },
       { id: 'quick-config', label: t('sidebar.quickConfig') },
       { id: 'custom-config', label: t('sidebar.customConfig') },
       { id: 'quick-switch', label: t('sidebar.quickSwitch') },
@@ -1283,7 +1286,9 @@ function App() {
                 <div className="track-group-items">
                   {group.children.map(sub => {
                     const handleClick = async () => {
-                      if (sub.id === 'quick-config') {
+                      if (sub.id === 'free-quota') {
+                        setFreeQuotaOpen(true);
+                      } else if (sub.id === 'quick-config') {
                         setQcProviders(providers);
                         const init: Record<string, {api_key: string; base_url: string; model: string}> = {};
                         // 异步读取每个 provider 的默认模型名称
@@ -1726,6 +1731,16 @@ function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* 免费额度（CC0-1.0 永久免费 LLM API 清单 + 一键导入） */}
+      {freeQuotaOpen && (
+        <FreeQuotaPanel
+          providers={providers}
+          onClose={() => setFreeQuotaOpen(false)}
+          onImported={loadData}
+          onToast={showToast}
+        />
       )}
 
       {/* 添加供应商弹窗 */}

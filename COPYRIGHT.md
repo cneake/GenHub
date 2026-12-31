@@ -23,3 +23,13 @@
 本源码按「现状」提供，不附带任何明示或默示担保；版权方不对使用本源码造成的任何损失承担责任。
 
 未按上述条款使用的，视为未获授权。
+
+## 第三方内置数据（CC0-1.0）
+
+`src/data/free-llm-apis.json` 与 `skills/free-llm-apis/` 来自开源项目
+[mnfst/awesome-free-llm-apis](https://github.com/mnfst/awesome-free-llm-apis)，
+采用 **CC0-1.0（公共领域奉献）** 许可，可自由复制、修改、商用，无需署名。
+此处标注来源仅为致谢与可追溯性；原始许可文本见 `skills/free-llm-apis/CC0-LICENSE.txt`。
+
+该功能仅提供官方免费 API 目录、领取入口与本地配置导入，不代领、不共享 API Key，
+不绕过任何服务商的风控或条款；各厂商免费额度与适用条款以官方页面为准。
