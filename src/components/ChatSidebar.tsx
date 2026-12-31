@@ -80,6 +80,7 @@ const SIDEBAR_BASE: MenuGroup[] = [
 ];
 
 const MODEL_GROUP: MenuGroup = { id: 'model', label: '模型', labelShort: '模型', icon: 'providers', children: [
+  { id: 'free-quota', label: '免费额度', icon: 'download' },
   { id: 'quick-config', label: '一键配置', icon: 'quickConfig' },
   { id: 'quick-switch', label: '一键切换', icon: 'quickSwitch' },
 ]};
