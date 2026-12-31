@@ -2132,6 +2132,11 @@ function App() {
               <h4 style={{fontSize:13,color:'var(--accent)',marginBottom:8,fontWeight:600}}>{t('changelog.title')}</h4>
               <div style={{fontSize:12,color:'var(--text2)',lineHeight:1.8}}>
                 <div style={{marginBottom:12}}>
+                  <div style={{color:'var(--text)',fontWeight:500}}>v0.2.4</div>
+                  <div>• 新增「模型 → 免费额度」面板：内置 CC0-1.0 官方免费 LLM API 目录（23 厂商 / 96 模型）、需求预设与一键导入 Provider</div>
+                  <div>• 内置 CC0 智能体技能 skills/free-llm-apis，提供免费额度推荐与官方领取入口</div>
+                </div>
+                <div style={{marginBottom:12}}>
                   <div style={{color:'var(--text)',fontWeight:500}}>v0.2.3</div>
                   <div>• 修复「检测更新→下载更新」报 builder error：下载地址不再被整串错误 URL 编码</div>
                   <div>• 未登录不展示历史对话，登出立即清空会话；登录后只加载当前账号的对话</div>
