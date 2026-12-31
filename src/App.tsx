@@ -402,6 +402,7 @@ function App() {
       { id: 'recent', label: t('sidebar.recentAlt') },
     ]},
     { id: 'model', label: t('sidebar.model'), children: [
+      { id: 'free-quota', label: t('sidebar.freeQuota') },
       { id: 'quick-config', label: t('sidebar.quickConfig') },
       { id: 'custom-config', label: t('sidebar.customConfig') },
       { id: 'quick-switch', label: t('sidebar.quickSwitch') },
