@@ -57,6 +57,14 @@ fn pending_permissions() -> &'static PendingMap {
     PENDING.get_or_init(|| PendingMap::new())
 }
 
+/// 当前任务所属会话：由 stream_chat 在最外层 scope 注入，
+/// 沿 async 调用链透传到权限门控，使多会话并行时审批弹窗只归属发起会话。
+tokio::task_local! {
+    pub(crate) static CURRENT_SESSION_ID: String;
+}
+
+static PERM_SEQ: AtomicUsize = AtomicUsize::new(0);
+
 /// 前端审批结果回传（由权限弹窗调用）
 #[tauri::command]
 pub fn resolve_permission(request_id: String, approved: bool) -> Result<(), String> {
@@ -233,13 +241,16 @@ pub(crate) async fn check_permission(
         }
     }
 
-    let request_id = format!("perm_{}", chrono::Utc::now().timestamp_millis());
+    let session_id = CURRENT_SESSION_ID.try_with(|s| s.clone()).unwrap_or_default();
+    let seq = PERM_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let request_id = format!("perm_{}_{}", chrono::Utc::now().timestamp_millis(), seq);
     let t0 = std::time::Instant::now();
     let (tx, rx) = oneshot::channel();
     pending_permissions().insert(request_id.clone(), tx);
 
     let mut payload = serde_json::json!({
         "id": request_id,
+        "session_id": session_id,
         "tool": tool,
         "summary": summary,
         "timeout_secs": PERMISSION_TIMEOUT_SECS,
@@ -267,7 +278,7 @@ pub(crate) async fn check_permission(
             pending_permissions().remove(&request_id);
             log::warn!("[harness] permission request {} timed out, denied", request_id);
             let _ = window.emit("permission_resolved", serde_json::json!({
-                "id": request_id, "approved": false, "reason": "timeout"
+                "id": request_id, "session_id": session_id, "approved": false, "reason": "timeout"
             }));
             false
         }
@@ -275,7 +286,7 @@ pub(crate) async fn check_permission(
 
     log::info!("[harness] permission {} resolved={} after {:.0}ms", request_id, approved, t0.elapsed().as_millis());
     let _ = window.emit("permission_resolved", serde_json::json!({
-        "id": request_id, "approved": approved
+        "id": request_id, "session_id": session_id, "approved": approved
     }));
     approved
 }

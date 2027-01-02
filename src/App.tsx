@@ -368,12 +368,16 @@ function App() {
   /* 浏览器式标签页：每个 tab 关联一个 sessionId（普通对象，方便传给子组件） */
   const [tabs, setTabs] = useState<TabItem[]>(() => [{ id: 'tab-1', sessionId: '', title: '新对话' }]);
   const [activeTabId, setActiveTabId] = useState<string>('tab-1');
-  /* 当前 session 变化（ChatMain 下拉切换 / 新建会话）时同步到 activeTab */
+  /* 每个标签的后台运行状态：切换话题后原任务继续跑，标签上保留运行指示 */
+  const [runningTabs, setRunningTabs] = useState<Record<string, boolean>>({});
+  /* 当前 session 标题变化时同步到对应 tab（按 sessionId 精确匹配，不覆写别的标签） */
   useEffect(() => {
     if (!currentSession) return;
     const sid = currentSession.id;
-    setTabs(prev => prev.map(t => (t.id === activeTabId && t.kind !== 'preview') ? { ...t, sessionId: sid, title: currentSession.title || t.title || '新对话' } : t));
-  }, [currentSession?.id, currentSession?.title, activeTabId]);
+    setTabs(prev => prev.map(t => (t.sessionId === sid && t.kind !== 'preview')
+      ? { ...t, title: currentSession.title || t.title || '新对话' }
+      : t));
+  }, [currentSession?.id, currentSession?.title]);
   /* 当前激活标签（含预览标签），用于在 main 区决定渲染 ChatMain 还是 PreviewTab */
   const activeTab = tabs.find(t => t.id === activeTabId);
   // Phase A: 任务链 trace 累加器（常驻，跨视图切换不丢数据）
@@ -789,6 +793,12 @@ function App() {
     try {
       const list = await invoke('get_chat_sessions', { toolId, userId: user?.id ?? null }) as any[];
       setSessions(list);
+      // 初始空标签绑定到首个会话，保证多标签渲染下首屏即可收发消息
+      if (list.length > 0) {
+        setTabs(prev => prev.map(t => (!t.sessionId && t.kind !== 'preview')
+          ? { ...t, sessionId: list[0].id, title: list[0].title || t.title || '新对话' }
+          : t));
+      }
       setCurrentSession((prev: any) => {
         if (prev && list.some(s => s.id === prev.id)) return prev;
         return list.length > 0 ? list[0] : null;
@@ -830,11 +840,17 @@ function App() {
       loadSessions(activeTool);
     } catch (e) { showToast('创建会话失败: ' + e); }
   };
+  const handleChatSessionChange = (tabId: string, s: any) => {
+    if (!s) return;
+    setTabs(prev => prev.map(t => t.id === tabId ? { ...t, sessionId: s.id, title: s.title || t.title || '新对话' } : t));
+    if (tabId === activeTabId) setCurrentSession(s);
+  };
   const handleCloseTab = (tabId: string) => {
     if (tabs.length <= 1) return;
     const idx = tabs.findIndex(t => t.id === tabId);
     const newTabs = tabs.filter(t => t.id !== tabId);
     setTabs(newTabs);
+    setRunningTabs(prev => { const next = { ...prev }; delete next[tabId]; return next; });
     if (activeTabId === tabId) {
       const fallback = newTabs[Math.max(0, idx - 1)];
       setActiveTabId(fallback.id);
@@ -848,6 +864,35 @@ function App() {
     setTabs(prev => prev.map(t => t.id === tabId ? { ...t, title } : t));
     if (currentSession?.id === tab.sessionId) setCurrentSession({ ...currentSession, title });
     handleRenameSession(tab.sessionId, title);
+  };
+
+  /* 历史话题下拉：已在标签中则切过去，否则切当前标签到该话题 */
+  const handleSelectSessionFromBar = (s: any) => {
+    const existing = tabs.find(t => t.sessionId === s.id && t.kind !== 'preview');
+    if (existing) {
+      setActiveTabId(existing.id);
+      setCurrentSession(s);
+      return;
+    }
+    setTabs(prev => prev.map(t => t.id === activeTabId ? { ...t, sessionId: s.id, title: s.title || t.title || '新对话' } : t));
+    setCurrentSession(s);
+  };
+
+  /* 删除当前标签对应话题 */
+  const handleDeleteActiveTab = async () => {
+    const tab = tabs.find(t => t.id === activeTabId);
+    if (!tab?.sessionId) return;
+    try {
+      await invoke('delete_chat_session', { sessionId: tab.sessionId });
+      loadSessions(activeTool);
+      if (tabs.length <= 1) {
+        await handleNewTab();
+      } else {
+        handleCloseTab(tab.id);
+      }
+      showToast('会话已删除');
+      setTimeout(() => showToast(''), 3000);
+    } catch (e) { showToast('删除失败'); }
   };
 
   /* 新建预览标签：独立的 preview 类型，不关联 session；可选传入 url（Agent 调用时） */
@@ -1374,15 +1419,7 @@ function App() {
                         setDonateOpen(true);
                       } else if (sub.id === 'new-chat') {
                         setActiveView('chat');
-                        (async () => {
-                          try {
-                            const s = await invoke('create_chat_session', { toolId: activeTool, userId: user?.id ?? null }) as any;
-                            setCurrentSession(s);
-                            loadSessions(activeTool);
-                          } catch(e) {
-                            showToast('创建会话失败: ' + e);
-                          }
-                        })();
+                        handleNewTab();
                       } else if (sub.id === 'recent') {
                         setActiveView('recent');
                       } else {
@@ -1474,17 +1511,55 @@ function App() {
             <TabBar
               tabs={tabs}
               activeTabId={activeTabId}
+              runningIds={runningTabs}
+              sessions={sessions}
               onSwitch={handleSwitchTab}
               onClose={handleCloseTab}
               onNew={handleNewTab}
               onRename={handleRenameTab}
+              onSelectSession={handleSelectSessionFromBar}
+              onBundledSkillsOpen={() => setBundledSkillsOpen(true)}
+              onDeleteActive={handleDeleteActiveTab}
             />
           )}
-          {activeView === 'chat' && !realAgentMode && (
-            activeTab?.kind === 'preview'
-              ? <PreviewTab url={activeTab.url || 'http://localhost:5173'} onUrlChange={(u) => updateTabUrl(activeTab.id, u)} />
-              : <ErrorBoundary><ChatMain toolId={activeTool} session={currentSession} sessions={sessions} onSessionChange={(s: any) => setCurrentSession(s)} onNewSession={async () => { try { const s = await invoke('create_chat_session', { toolId: activeTool, userId: user?.id ?? null }) as any; setCurrentSession(s); loadSessions(activeTool); } catch(e) { showToast('创建会话失败'); } }} onToast={showToast} activeView={activeView} onViewChange={setActiveView} onBundledSkillsOpen={() => setBundledSkillsOpen(true)} user={user} onLogin={() => setLoginOpen(true)} onLogout={handleLogout} onOpenQuickSwitch={() => { setQuickSwitchOpen(true); setActiveView('chat'); }} onRequestRealAgent={handleRequestRealAgent} onPreviewMessage={(m: any) => { setPreviewMsg(m); setRightTab('preview'); setRightOpen(true); }} /></ErrorBoundary>
-          )}
+          {/* 所有聊天标签常驻挂载（切话题、切侧栏视图均不卸载）：多会话多任务并行，流式监听不断 */}
+          <div className={`chat-panes-host${(activeView === 'chat' && !realAgentMode) ? '' : ' host-hidden'}`}>
+              {tabs.filter(t => t.kind !== 'preview').map(tab => {
+                const tabSession = sessions.find((s: any) => s.id === tab.sessionId)
+                  || (tab.sessionId && tab.sessionId === currentSession?.id ? currentSession : null);
+                const isActive = tab.id === activeTabId && activeTab?.kind !== 'preview';
+                return (
+                  <div key={tab.id} className={`chat-tab-pane${isActive ? ' active' : ''}`}>
+                    <ErrorBoundary>
+                      <ChatMain
+                        key={`${activeTool}:${tab.id}:${tab.sessionId}`}
+                        toolId={activeTool}
+                        session={tabSession}
+                        sessions={sessions}
+                        isActive={isActive}
+                        onFocusTab={() => setActiveTabId(tab.id)}
+                        onLoadingChange={(running: boolean) => setRunningTabs(prev => prev[tab.id] === running ? prev : { ...prev, [tab.id]: running })}
+                        onSessionChange={(s: any) => handleChatSessionChange(tab.id, s)}
+                        onNewSession={() => { handleNewTab(); }}
+                        onToast={showToast}
+                        activeView={activeView}
+                        onViewChange={setActiveView}
+                        onBundledSkillsOpen={() => setBundledSkillsOpen(true)}
+                        user={user}
+                        onLogin={() => setLoginOpen(true)}
+                        onLogout={handleLogout}
+                        onOpenQuickSwitch={() => { setQuickSwitchOpen(true); setActiveView('chat'); }}
+                        onRequestRealAgent={handleRequestRealAgent}
+                        onPreviewMessage={(m: any) => { setPreviewMsg(m); setRightTab('preview'); setRightOpen(true); }}
+                      />
+                    </ErrorBoundary>
+                  </div>
+                );
+              })}
+              {activeTab?.kind === 'preview' && (
+                <PreviewTab url={activeTab.url || 'http://localhost:5173'} onUrlChange={(u) => updateTabUrl(activeTab.id, u)} />
+              )}
+          </div>
           {activeView === 'chat' && realAgentMode && <ErrorBoundary><AgentChatView toolId={realAgentId || activeTool} toolName={cur?.name} onToast={showToast} onBack={() => { setRealAgentMode(false); setRealAgentMsg(''); }} user={user} initialMessage={realAgentMsg} /></ErrorBoundary>}
           {activeView === 'providers' && curDetect?.installed && (
             <div className="providers-panel">
@@ -2171,7 +2246,7 @@ function App() {
               <h4 style={{fontSize:13,color:'var(--accent)',marginBottom:8,fontWeight:600}}>{t('changelog.title')}</h4>
               <div style={{fontSize:12,color:'var(--text2)',lineHeight:1.8}}>
                 <div style={{marginBottom:12}}>
-                  <div style={{color:'var(--text)',fontWeight:500}}>v0.2.5</div>
+                  <div style={{color:'var(--text)',fontWeight:500}}>v0.2.6</div>
                   <div>• 新增「模型 → 免费额度」面板：内置 CC0-1.0 官方免费 LLM API 目录（23 厂商 / 96 模型）、需求预设与一键导入 Provider</div>
                   <div>• 内置 CC0 智能体技能 skills/free-llm-apis，提供免费额度推荐与官方领取入口</div>
                 </div>

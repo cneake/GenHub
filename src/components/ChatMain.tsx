@@ -221,9 +221,12 @@ interface Props {
   onOpenQuickSwitch?: () => void;
   onRequestRealAgent?: (toolId: string, initialMessage: string) => void;
   onPreviewMessage?: (msg: any) => void;
+  isActive?: boolean;
+  onFocusTab?: () => void;
+  onLoadingChange?: (loading: boolean) => void;
 }
 
-export default function ChatMain({ toolId, session, sessions = [], onSessionChange, onNewSession, onToast, activeView, onViewChange, onBundledSkillsOpen, user, onLogin, onLogout, onOpenQuickSwitch, onRequestRealAgent, onPreviewMessage }: Props) {
+export default function ChatMain({ toolId, session, sessions = [], onSessionChange, onNewSession, onToast, activeView, onViewChange, onBundledSkillsOpen, user, onLogin, onLogout, onOpenQuickSwitch, onRequestRealAgent, onPreviewMessage, isActive = true, onFocusTab, onLoadingChange }: Props) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [cmdOpen, setCmdOpen] = useState(false);
@@ -253,17 +256,29 @@ export default function ChatMain({ toolId, session, sessions = [], onSessionChan
   useEffect(() => { onPreviewMessageRef.current = onPreviewMessage; });
 
   /* 内容驱动自动弹出：触发逻辑已下放到 chat_done 事件处理器（更可靠，无时序问题） */
-  const [editingTitle, setEditingTitle] = useState(false);
-  const [titleDraft, setTitleDraft] = useState('');
   const [pendingImages, setPendingImages] = useState<Array<{ id: string; url: string; kind?: 'image' | 'text' | 'binary'; name?: string }>>([]);
   const [voiceActive, setVoiceActive] = useState(false);
   const voiceRecognitionRef = useRef<any>(null);
-  const [sessionSwitchOpen, setSessionSwitchOpen] = useState(false);
   const resizeDragRef = useRef<{ startY: number; startH: number } | null>(null);
   const unlistenRef = useRef<UnlistenFn[]>([]);
+  // 切换/新建会话会重挂载本组件，卸载时必须解除流式事件监听，避免后台旧会话串台
+  useEffect(() => () => {
+    unlistenRef.current.forEach(fn => fn());
+    unlistenRef.current = [];
+  }, []);
   // 定时任务触发：保持 handleSend / loading 的最新引用，供事件监听调用
   const loadingRef = useRef(loading);
   useEffect(() => { loadingRef.current = loading; }, [loading]);
+  const sessionIdRef = useRef<string | undefined>(session?.id);
+  useEffect(() => { sessionIdRef.current = session?.id; }, [session?.id]);
+  const isActiveRef = useRef(isActive);
+  useEffect(() => { isActiveRef.current = isActive; }, [isActive]);
+  const onFocusTabRef = useRef(onFocusTab);
+  useEffect(() => { onFocusTabRef.current = onFocusTab; }, [onFocusTab]);
+  const onLoadingChangeRef = useRef(onLoadingChange);
+  useEffect(() => { onLoadingChangeRef.current = onLoadingChange; }, [onLoadingChange]);
+  // 后台任务状态上报给 App（标签运行指示）
+  useEffect(() => { onLoadingChangeRef.current?.(loading); }, [loading]);
   const handleSendRef = useRef<(overrideText?: string, skipCronCheck?: boolean) => Promise<void>>(async () => {});
   // CodeRunner
   const [codeRunnerOpen, setCodeRunnerOpen] = useState(false);
@@ -548,50 +563,7 @@ export default function ChatMain({ toolId, session, sessions = [], onSessionChan
     }
   }, [session?.id]);
 
-  // 点击外部关闭会话切换下拉菜单
-  useEffect(() => {
-    if (!sessionSwitchOpen) return;
-    const handler = (e: MouseEvent) => {
-      const el = e.target as HTMLElement;
-      if (!el.closest('.cm-session-switcher')) setSessionSwitchOpen(false);
-    };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, [sessionSwitchOpen]);
-
-  /* ── 新建会话 ── */
-  const handleNewSession = () => {
-    onNewSession();
-  };
-
-  /* ── 会话标题编辑 (D) ── */
-  const startEditTitle = () => {
-    if (!session) return;
-    setTitleDraft(session.title);
-    setEditingTitle(true);
-  };
-  const saveTitle = async () => {
-    if (!session || !titleDraft.trim()) { setEditingTitle(false); return; }
-    try {
-      await invoke('rename_chat_session', { sessionId: session.id, title: titleDraft.trim() });
-      onSessionChange({ ...session, title: titleDraft.trim() });
-      onToast('会话已重命名');
-      setTimeout(() => onToast(''), 3000);
-    } catch (e: any) { onToast('重命名失败'); }
-    setEditingTitle(false);
-  };
-
-  /* ── 删除会话 (D) ── */
-  const handleDeleteSession = async () => {
-    if (!session) return;
-    try {
-      await invoke('delete_chat_session', { sessionId: session.id });
-      onNewSession();
-      onToast('会话已删除');
-      setTimeout(() => onToast(''), 3000);
-    } catch (e: any) { onToast('删除失败'); }
-  };
-
+  /* 新建会话 / 重命名 / 删除已合并到顶部 TabBar 一排 */
   /* ── 代码复制 (B) ── */
   const copyCode = useCallback((code: string) => {
     navigator.clipboard.writeText(code).then(() => onToast('已复制代码')).catch(() => onToast('复制失败'));
@@ -1435,9 +1407,15 @@ export default function ChatMain({ toolId, session, sessions = [], onSessionChan
     unlistenRef.current.forEach(fn => fn());
     unlistenRef.current = [];
 
+    // 事件按会话隔离：后台仍在运行的旧会话不得把 token/错误/完成事件写进当前会话
+    const activeSid = session.id;
+    const isForThisSession = (payload: any) =>
+      !payload || typeof payload.session_id !== 'string' || payload.session_id === activeSid;
+
     try {
       // 监听 token 事件（流式内容更新）
-      const unlistenToken = await listen<{ content: string }>('chat_token', (event) => {
+      const unlistenToken = await listen<{ content: string; session_id?: string }>('chat_token', (event) => {
+        if (!isForThisSession(event.payload)) return;
         setMessages(prev => prev.map(m =>
           m.id === astMsg.id ? { ...m, content: event.payload.content } : m
         ));
@@ -1448,7 +1426,8 @@ export default function ChatMain({ toolId, session, sessions = [], onSessionChan
       });
 
       // 监听错误事件
-      const unlistenError = await listen<{ error: string }>('chat_error', (event) => {
+      const unlistenError = await listen<{ error: string; session_id?: string }>('chat_error', (event) => {
+        if (!isForThisSession(event.payload)) return;
         setError(event.payload.error);
         setAgentStatus(null);
         const errMsg: ChatMessage = {
@@ -1462,7 +1441,8 @@ export default function ChatMain({ toolId, session, sessions = [], onSessionChan
       });
 
       // 监听技能执行事件（Function Calling 第二阶段：技能正在执行）
-      const unlistenSkillExec = await listen<{ count: number; skills: string[] }>('skill-executing', (event) => {
+      const unlistenSkillExec = await listen<{ count: number; skills: string[]; session_id?: string }>('skill-executing', (event) => {
+        if (!isForThisSession(event.payload)) return;
         const { count, skills } = event.payload;
         const skillList = skills.map((s: string) => `\`${s}\``).join(', ');
         setMessages(prev => prev.map(m =>
@@ -1471,7 +1451,8 @@ export default function ChatMain({ toolId, session, sessions = [], onSessionChan
       });
 
       // 监听 harness 工具执行事件（Agent 循环每轮工具调用）
-      const unlistenToolExec = await listen<{ round: number; name: string; arguments?: string; result_preview?: string }>('tool_exec', (event) => {
+      const unlistenToolExec = await listen<{ round: number; name: string; arguments?: string; result_preview?: string; session_id?: string }>('tool_exec', (event) => {
+        if (!isForThisSession(event.payload)) return;
         setToolActivity(prev => [...prev, event.payload]);
         // 更新运行状态条：子 Agent 工具（sub: 前缀）与主 Agent 工具区分显示
         const name = event.payload.name || '';
@@ -1487,7 +1468,8 @@ export default function ChatMain({ toolId, session, sessions = [], onSessionChan
       });
 
       // 监听完成事件
-      const unlistenDone = await listen('chat_done', async () => {
+      const unlistenDone = await listen<{ content?: string; session_id?: string }>('chat_done', async (event) => {
+        if (!isForThisSession(event.payload)) return;
         setAgentStatus(null);
         // 刷新 Token 用量
         try {
@@ -1514,7 +1496,7 @@ export default function ChatMain({ toolId, session, sessions = [], onSessionChan
         autoTriggeredRef.current.add(snap.id);
         const cb = onPreviewMessageRef.current;
         console.log('[RS-trigger][chat_done] FIRE', snap.id);
-        if (cb) cb(fakeMsg);
+        if (cb && isActiveRef.current) cb(fakeMsg);
       });
 
       unlistenRef.current = [unlistenToken, unlistenError, unlistenSkillExec, unlistenToolExec, unlistenDone];
@@ -1576,10 +1558,15 @@ export default function ChatMain({ toolId, session, sessions = [], onSessionChan
     let unlistenRes: UnlistenFn | null = null;
     (async () => {
       try {
-        unlistenReq = await listen<{ id: string; tool: string; summary: string; diff?: string; backup?: string; timeout_secs?: number }>('permission_request', (evt) => {
+        unlistenReq = await listen<{ id: string; session_id?: string; tool: string; summary: string; diff?: string; backup?: string; timeout_secs?: number }>('permission_request', (evt) => {
+          // 多会话并行：审批弹窗只归属发起会话，后台标签不抢审批、不抢焦点
+          if (!loadingRef.current) return;
+          if (evt.payload.session_id && evt.payload.session_id !== sessionIdRef.current) return;
           setPermRequest(evt.payload);
+          if (!isActiveRef.current) onFocusTabRef.current?.();
         });
-        unlistenRes = await listen<{ id: string; approved: boolean }>('permission_resolved', (evt) => {
+        unlistenRes = await listen<{ id: string; session_id?: string; approved: boolean }>('permission_resolved', (evt) => {
+          if (evt.payload.session_id && evt.payload.session_id !== sessionIdRef.current) return;
           setPermRequest(prev => (prev && prev.id === evt.payload.id) ? null : prev);
         });
       } catch (err) { console.error('[ChatMain] permission listen failed:', err); }
@@ -1626,6 +1613,7 @@ export default function ChatMain({ toolId, session, sessions = [], onSessionChan
     (async () => {
       try {
         unlisten = await listen<{ job_id?: string; tool_id?: string; message?: string; log?: string }>('cron_trigger', (evt) => {
+          if (!isActiveRef.current) return;
           const payload = evt.payload || {};
           const msg = (payload.message || '').trim();
           const jobId = payload.job_id || '';
@@ -1819,7 +1807,7 @@ export default function ChatMain({ toolId, session, sessions = [], onSessionChan
           <div className="cm-welcome-icon">💬</div>
           <h2>与 {displayName} 对话</h2>
           <p>选择历史会话或点击下方按钮开始聊天</p>
-          <button className="cm-btn-primary" onClick={handleNewSession}>+ 新建对话</button>
+          <button className="cm-btn-primary" onClick={() => onNewSession()}>+ 新建对话</button>
           {sessions.length > 0 && (
             <div className="cm-session-list">
               <div className="cm-session-list-title">历史会话</div>
@@ -1840,23 +1828,9 @@ export default function ChatMain({ toolId, session, sessions = [], onSessionChan
 
   return (
     <main className="cm-main">
-      {/* 顶部标题栏 */}
-      <div className="cm-header">
-        <span className="cm-header-title">
-          {editingTitle ? (
-            <input
-              className="cm-header-edit-input"
-              value={titleDraft}
-              onChange={e => setTitleDraft(e.target.value)}
-              onBlur={saveTitle}
-              onKeyDown={e => { if (e.key === 'Enter') saveTitle(); if (e.key === 'Escape') setEditingTitle(false); }}
-              autoFocus
-            />
-          ) : (
-            <span onDoubleClick={startEditTitle} style={{ cursor: 'pointer' }}>{session.title}</span>
-          )}
-        </span>
-        {announcement && announcement.enabled && (announcement.title || announcement.content) && announcement.updated_at !== announcementDismissed && isAnnouncementInRange(announcement) && (
+      {/* 标题与会话操作已合并至顶部 TabBar 一排；此处仅保留公告条 */}
+      {announcement && announcement.enabled && (announcement.title || announcement.content) && announcement.updated_at !== announcementDismissed && isAnnouncementInRange(announcement) && (
+        <div className="cm-header">
           <div className={`cm-announcement cm-announcement-${announcement.level || 'info'}`} onClick={openAnnouncementModal} style={{ cursor: 'pointer' }}>
             <span className="cm-announcement-icon">小主：</span>
             <span className="cm-announcement-text">{announcement.title || announcement.content}</span>
@@ -1865,28 +1839,8 @@ export default function ChatMain({ toolId, session, sessions = [], onSessionChan
             )}
             <button className="cm-announcement-close" onClick={(e) => { e.stopPropagation(); dismissAnnouncement(); }} title="关闭">×</button>
           </div>
-        )}
-        <div className="cm-header-actions">
-          <div className="cm-session-switcher" style={{position:'relative',display:'inline-block'}}>
-            <button className="cm-btn-new" onClick={() => setSessionSwitchOpen(v => !v)}>+ 新对话 ▾</button>
-            {sessionSwitchOpen && (
-              <div className="cm-session-dropdown" style={{position:'absolute',top:'100%',left:0,zIndex:999,background:'#1e1e1e',border:'1px solid #3c3c3c',borderRadius:6,minWidth:200,maxHeight:300,overflowY:'auto',marginTop:4}}>
-                {sessions.length > 0 && sessions.map(s => (
-                  <div key={s.id} className="cm-session-dropdown-item" style={{padding:'8px 12px',cursor:'pointer',color: s.id === session?.id ? '#00f0ff' : '#ccc',fontSize:13,borderBottom:'1px solid #2a2a2a',whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}} onClick={() => { onSessionChange(s); setSessionSwitchOpen(false); }} title={s.title || s.id}>
-                    {s.title || '无标题'}
-                  </div>
-                ))}
-                <div className="cm-session-dropdown-item" style={{padding:'8px 12px',cursor:'pointer',color:'#00f0ff',fontSize:13,fontWeight:600,borderTop: sessions.length > 0 ? '1px solid #3c3c3c' : 'none'}} onClick={() => { handleNewSession(); setSessionSwitchOpen(false); }}>
-                  + 新建对话
-                </div>
-              </div>
-            )}
-          </div>
-          <button className="cm-btn-header" onClick={startEditTitle}>✏️ 重命名</button>
-          <button className="cm-btn-header bundled" onClick={onBundledSkillsOpen} title="查看 GenHub 出厂内置技能">📦 内置技能</button>
-          <button className="cm-btn-header danger" onClick={handleDeleteSession}>🗑️ 删除</button>
         </div>
-      </div>
+      )}
 
       {/* 消息区 */}
       <div className="cm-messages">

@@ -931,6 +931,22 @@ pub async fn stream_chat(
     db: tauri::State<'_, Database>,
     mcp_reg: tauri::State<'_, McpRegistry>,
 ) -> Result<(), String> {
+    // 将当前会话注入 async task_local，工具权限审批据此路由到对应标签，
+    // 保证多会话并行时互不抢审批弹窗。
+    super::harness_tools::CURRENT_SESSION_ID.scope(
+        session_id.clone(),
+        stream_chat_impl(window, session_id, tool_id, new_message, db, mcp_reg),
+    ).await
+}
+
+async fn stream_chat_impl(
+    window: tauri::Window,
+    session_id: String,
+    tool_id: String,
+    new_message: String,
+    db: tauri::State<'_, Database>,
+    mcp_reg: tauri::State<'_, McpRegistry>,
+) -> Result<(), String> {
     use reqwest::Client;
     use futures_util::StreamExt;
     use tauri::Emitter;
@@ -1248,7 +1264,7 @@ pub async fn stream_chat(
         let resp = match post_chat_with_retry(&client, &url, &api_key, &body, 2, &session_id).await {
             Ok(r) => r,
             Err(e) => {
-                let _ = window.emit("chat_error", serde_json::json!({"error": e.to_string()}));
+                let _ = window.emit("chat_error", serde_json::json!({"error": e.to_string(), "session_id": session_id}));
                 super::event_log::append_event(&session_id, "SessionEnd", serde_json::json!({"reason": "error"}));
                 return Err(format!("请求 API 失败（第 {} 轮）: {}", round + 1, e));
             }
@@ -1256,7 +1272,7 @@ pub async fn stream_chat(
 
         if !resp.status().is_success() {
             let err_text = resp.text().await.unwrap_or_else(|_| "Unknown error".to_string());
-            let _ = window.emit("chat_error", serde_json::json!({"error": err_text.clone()}));
+            let _ = window.emit("chat_error", serde_json::json!({"error": err_text.clone(), "session_id": session_id}));
             super::event_log::append_event(&session_id, "SessionEnd", serde_json::json!({"reason": "error"}));
             return Err(format!("API 返回错误（第 {} 轮）: {}", round + 1, err_text));
         }
@@ -1277,7 +1293,7 @@ pub async fn stream_chat(
         }
 
         let chunk = chunk_result.map_err(|e| {
-            let _ = window.emit("chat_error", serde_json::json!({"error": e.to_string()}));
+            let _ = window.emit("chat_error", serde_json::json!({"error": e.to_string(), "session_id": session_id}));
             format!("读取流失败: {}", e)
         })?;
 
@@ -1320,7 +1336,8 @@ pub async fn stream_chat(
                         }
                         // 推送累计内容（此前轮次文本 + 本轮已清洗文本）到前端
                             let _ = window.emit("chat_token", serde_json::json!({
-                                "content": format!("{}{}", full_reply, cleaned)
+                                "content": format!("{}{}", full_reply, cleaned),
+                                "session_id": session_id
                             }));
                     }
                     // 解析 tool_calls 字段（OpenAI function calling）：收集而非仅记录
@@ -1400,6 +1417,7 @@ pub async fn stream_chat(
         if !skill_names.is_empty() {
             let _ = window.emit("skill-executing", serde_json::json!({
                 "tool_id": tool_id.clone(),
+                "session_id": session_id,
                 "count": skill_names.len(),
                 "skills": skill_names
             }));
@@ -1498,6 +1516,7 @@ pub async fn stream_chat(
                 "name": tc.name,
                 "arguments": tc.arguments,
                 "result_preview": preview,
+                "session_id": session_id,
             }));
             // 持久化到 chat_tool_activity（重启后可回看）
             let _ = db.log_tool_activity(&session_id, (round + 1) as i64, &tc.name, &tc.arguments, &preview);
@@ -1669,7 +1688,7 @@ pub async fn stream_chat(
     }
 
     // 推送最终内容（确保 UI 与入库内容一致），再保存助手回复
-    let _ = window.emit("chat_token", serde_json::json!({"content": cleaned_content.clone()}));
+    let _ = window.emit("chat_token", serde_json::json!({"content": cleaned_content.clone(), "session_id": session_id}));
     db.send_chat_message(&session_id, "assistant", &cleaned_content, None)?;
 
     // 记录 Token 用量
@@ -1680,7 +1699,7 @@ pub async fn stream_chat(
     // 发送完成事件
     // 先发送 chat-finished 事件，让前端清除技能调用高亮状态
     let _ = window.emit("chat-finished", serde_json::json!({"tool_id": tool_id.clone()}));
-    let _ = window.emit("chat_done", serde_json::json!({"content": cleaned_content}));
+    let _ = window.emit("chat_done", serde_json::json!({"content": cleaned_content, "session_id": session_id}));
 
     Ok(())
 }

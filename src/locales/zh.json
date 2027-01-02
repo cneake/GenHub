@@ -2,7 +2,7 @@
   "app.name": "GenHub",
   "app.title": "GenHub",
   "app.subtitle": "AI CLI 工具管理平台",
-  "app.version": "v0.2.5",
+  "app.version": "v0.2.6",
   "sidebar.newChat": "新建会话",
   "sidebar.recent": "最近会话",
   "sidebar.memory": "记忆管理",

@@ -874,6 +874,26 @@ a:hover { text-decoration: underline; }
   background: var(--bg);
 }
 
+/* 多标签聊天视图：非活动标签仅隐藏、不卸载，后台流式任务持续运行 */
+.chat-panes-host {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+}
+.chat-panes-host.host-hidden {
+  display: none;
+}
+.chat-tab-pane {
+  display: none;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+}
+.chat-tab-pane.active {
+  display: flex;
+}
+
 /* ══════════════════════════════════
    ToolSidebar 第二栏（工具专属菜单）
    ══════════════════════════════════ */

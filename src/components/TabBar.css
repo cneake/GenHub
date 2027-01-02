@@ -10,7 +10,9 @@
 }
 
 .tab-bar-scroll {
+  position: relative;
   flex: 1;
+  min-width: 0;
   display: flex;
   align-items: stretch;
   overflow-x: auto;
@@ -18,6 +20,23 @@
   scrollbar-width: thin;
   scrollbar-color: #3a3a45 transparent;
 }
+
+.tab-scroll-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  flex-shrink: 0;
+  background: #16161d;
+  border: none;
+  color: #9090a0;
+  cursor: pointer;
+  z-index: 2;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.tab-scroll-btn.left { border-right: 1px solid #2a2a35; }
+.tab-scroll-btn.right { border-left: 1px solid #2a2a35; }
+.tab-scroll-btn:hover { background: #1f1f28; color: #00f0ff; }
 
 .tab-bar-scroll::-webkit-scrollbar {
   height: 4px;
@@ -81,6 +100,17 @@
   box-shadow: 0 0 4px rgba(0, 240, 255, 0.6);
 }
 
+.tab-dot.running {
+  background: #00e5a0;
+  box-shadow: 0 0 6px rgba(0, 229, 160, 0.8);
+  animation: tab-running-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes tab-running-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
 .tab-title {
   flex: 1;
   overflow: hidden;
@@ -139,4 +169,30 @@
 .tab-new:hover {
   background: #1f1f28;
   color: #00f0ff;
+}
+
+/* 标签栏右侧：新建/重命名/内置技能/删除合并一排 */
+.tab-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px 0 10px;
+  border-left: 1px solid #2a2a35;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.tab-bar-actions .cm-btn-new,
+.tab-bar-actions .cm-btn-header {
+  white-space: nowrap;
+  flex-shrink: 0;
+  height: 25px;
+  padding: 3px 9px;
+  line-height: 1.2;
+}
+
+.tab-bar-actions .tab-new {
+  border-left: none;
+  width: 28px;
+  height: 28px;
 }

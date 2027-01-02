@@ -10,5 +10,5 @@
  *
  * 不要在 UI 文件里字面量写 v0.x.y —— 统一从这里 import。
  */
-export const APP_VERSION = '0.2.5';
+export const APP_VERSION = '0.2.6';
 export const APP_VERSION_BUILD_DATE = '2027-01-02';

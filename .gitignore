@@ -14,6 +14,7 @@ src-tauri/target/
 
 # Rust
 src-tauri/Cargo.lock
+src-tauri/gen/
 
 # Environment
 .env

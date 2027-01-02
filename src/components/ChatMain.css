@@ -105,6 +105,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
   padding: 10px 16px;
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
@@ -118,9 +120,21 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  flex: 1 1 180px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
-.cm-header-actions { display: flex; gap: 6px; align-items: center; }
+.cm-header-title > span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.cm-header-actions { display: flex; gap: 6px; align-items: center; flex: 0 0 auto; }
 
 .cm-btn-new, .cm-btn-back, .cm-btn-header {
   padding: 5px 12px;
@@ -129,6 +143,8 @@
   background: var(--card);
   color: var(--text);
   font-size: 11px;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition: all 0.15s;
 }
@@ -1283,17 +1299,18 @@
 
 /* === 公告横幅（与现有 UI 样式无关，新增加） === */
 .cm-announcement {
-  flex: 1;
+  order: 3;
+  flex: 1 0 100%;
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 0 16px;
+  margin: 0;
   padding: 6px 12px;
   border-radius: 6px;
   font-size: 12.5px;
   line-height: 1.4;
   min-width: 0;
-  max-width: 600px;
+  max-width: none;
   transition: opacity 0.2s;
 }
 .cm-announcement-icon {
