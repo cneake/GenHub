@@ -120,3 +120,20 @@
   white-space: pre-wrap; font-family: inherit; font-size: 12px;
   color: var(--text2, #9090a8); line-height: 1.6; margin: 0 0 10px;
 }
+
+.fq-switch-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  background: var(--card, #1b1b26); border: 1px solid var(--border, #2a2a38);
+  border-radius: 9px; padding: 10px 14px; margin-bottom: 10px; flex-wrap: wrap;
+}
+.fq-switch-label { display: flex; align-items: center; gap: 8px; cursor: pointer; flex: 1; min-width: 240px; }
+.fq-switch-label > span { font-size: 13px; font-weight: 600; color: var(--text, #e6e6f0); white-space: nowrap; }
+.fq-switch-label small { font-size: 11px; color: var(--text2, #9090a8); }
+.fq-switch { width: 16px; height: 16px; accent-color: var(--accent, #00f0ff); cursor: pointer; }
+.fq-check-btn {
+  border: 1px solid rgba(0, 245, 135, .35); background: rgba(0, 245, 135, .08);
+  color: #00f587; border-radius: 6px; padding: 6px 12px; font-size: 12px; cursor: pointer;
+  white-space: nowrap;
+}
+.fq-check-btn:disabled { opacity: .55; cursor: not-allowed; }
+.fq-tag-free { background: rgba(0, 245, 135, .14); color: #00f587; margin-left: 4px; }

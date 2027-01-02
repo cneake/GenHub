@@ -209,6 +209,7 @@ function App() {
   const [quickConfigOpen, setQuickConfigOpen] = useState(false);
   const [customConfigOpen, setCustomConfigOpen] = useState(false);
   const [quickSwitchOpen, setQuickSwitchOpen] = useState(false);
+  const [freePriority, setFreePriority] = useState(false);
 
   /* ── 用户登录状态 ── */
   const [user, setUser] = useState<{ id: number; name: string; avatar_url?: string } | null>(null);
@@ -509,12 +510,25 @@ function App() {
   };
 
   const loadData = async () => {
-    const [t, p, det] = await Promise.all([
+    const [t, p, det, fp] = await Promise.all([
       invoke('get_cli_tools'), invoke('get_providers'), invoke('detect_tools_detail'),
+      invoke('get_free_quota_priority').catch(() => false),
     ]);
     setTools(t as CliTool[]); setProviders(p as Provider[]);
     setDetectResults(det as ToolDetectResult[]);
+    setFreePriority(!!fp);
     setInstalled((det as ToolDetectResult[]).filter(r => r.installed).map(r => r.tool_id));
+  };
+
+  const handleFreePriority = async (enabled: boolean) => {
+    try {
+      const msg = await invoke<string>('set_free_quota_priority', { enabled });
+      setFreePriority(enabled);
+      showToast(msg);
+      await loadData();
+    } catch (e: any) {
+      showToast('切换失败: ' + (e?.message || e));
+    }
   };
 
   /* ── 版本检测 & 更新 ── */
@@ -579,11 +593,13 @@ function App() {
       setLoginForm({ username: '', password: '' });
       showToast(t('toast.loginSuccess'));
     } catch (e: any) {
-      setLoginError(e?.message || t('toast.loginFail'));
+      const raw = String(e?.message || t('toast.loginFail'));
+      setLoginError(raw.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim());
     } finally {
       setLoginLoading(false);
     }
   };
+
   const handleRegister = async () => {
     if (!registerForm.username || !registerForm.email || !registerForm.password) {
       setLoginError(t('toast.fillAllFields'));
@@ -966,6 +982,27 @@ function App() {
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     setTimeout(() => setToast(null), 5000);
+  }, []);
+
+  /* 首次启动：自检免 Key 免费 Provider，只填入并启用实测可用者 */
+  const freeBootstrapRef = useRef(false);
+  useEffect(() => {
+    if (freeBootstrapRef.current) return;
+    freeBootstrapRef.current = true;
+    (async () => {
+      try {
+        const r = await invoke<{
+          checked: number; usable: string[]; activated: string | null; removed: string[];
+        }>('bootstrap_free_quota');
+        if (r.activated) {
+          showToast(`免费额度自检：已启用 ${r.activated}（可用 ${r.usable.length}/${r.checked} 家）`);
+        } else if (r.checked > 0) {
+          showToast('免费额度自检：暂无可用免 Key Provider，继续使用自有 Key');
+        }
+        await loadData();
+      } catch (e) { console.error('[freeQuota bootstrap]', e); }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   /* 清除缓存 */
@@ -1737,6 +1774,8 @@ function App() {
       {freeQuotaOpen && (
         <FreeQuotaPanel
           providers={providers}
+          freePriority={freePriority}
+          onPriorityChange={handleFreePriority}
           onClose={() => setFreeQuotaOpen(false)}
           onImported={loadData}
           onToast={showToast}
@@ -2132,7 +2171,7 @@ function App() {
               <h4 style={{fontSize:13,color:'var(--accent)',marginBottom:8,fontWeight:600}}>{t('changelog.title')}</h4>
               <div style={{fontSize:12,color:'var(--text2)',lineHeight:1.8}}>
                 <div style={{marginBottom:12}}>
-                  <div style={{color:'var(--text)',fontWeight:500}}>v0.2.4</div>
+                  <div style={{color:'var(--text)',fontWeight:500}}>v0.2.5</div>
                   <div>• 新增「模型 → 免费额度」面板：内置 CC0-1.0 官方免费 LLM API 目录（23 厂商 / 96 模型）、需求预设与一键导入 Provider</div>
                   <div>• 内置 CC0 智能体技能 skills/free-llm-apis，提供免费额度推荐与官方领取入口</div>
                 </div>
@@ -2920,6 +2959,15 @@ function App() {
         <div className="overlay" onClick={() => setQuickConfigOpen(false)}>
           <div className="modal-box" onClick={e => e.stopPropagation()} style={{maxWidth:560}}>
             <h3>⚡ 一键配置</h3>
+            <div style={{marginBottom:12,display:'flex',alignItems:'center',gap:8,background:'var(--card)',border:'1px solid var(--border)',borderRadius:8,padding:'8px 12px',flexWrap:'wrap'}}>
+              <label style={{display:'flex',alignItems:'center',gap:8,cursor:'pointer',fontSize:13,fontWeight:600}}>
+                <input type="checkbox" checked={!freePriority} onChange={e => handleFreePriority(!e.target.checked)} />
+                使用自有 Key
+              </label>
+              <span style={{fontSize:11,color:'var(--text2)'}}>
+                {freePriority ? '当前免费额度优先，一键配置已暂停（配置保留）；勾选即切回自有 Key' : '当前使用自有 Key；开启免费额度优先后自动停用'}
+              </span>
+            </div>
             <div style={{marginBottom:12,display:'flex',gap:8,flexWrap:'wrap',alignItems:'center'}}>
               <button
                 disabled={fetchingAllModels}

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, useEffect, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import freeData from '../data/free-llm-apis.json';
 import './FreeQuotaPanel.css';
@@ -25,7 +25,9 @@ interface FreeProvider {
 }
 
 interface Props {
-  providers: Array<{ id: string; name: string; base_url?: string }>;
+  providers: Array<{ id: string; name: string; base_url?: string; api_key?: string | null }>;
+  freePriority: boolean;
+  onPriorityChange: (enabled: boolean) => Promise<void>;
   onClose: () => void;
   onImported: () => void;
   onToast?: (msg: string, type?: 'success' | 'error') => void;
@@ -42,6 +44,14 @@ const PRESETS: Array<{ key: PresetKey; label: string; hint: string; words: strin
   { key: 'eu', label: '欧盟托管', hint: 'OVHcloud / LLM7.io / Hugging Face', words: ['ovhcloud', 'llm7', 'hugging face', 'huggingface', 'european', 'france', 'uk'] },
 ];
 
+const NO_KEY_TOKEN = 'no-key';
+
+const NO_KEY_WORDS = ['ovhcloud', 'kilo', 'llm7', 'no key', 'no api key', 'no signup', 'anonymous', 'no account'];
+
+function isNoKeyVendor(p: FreeProvider): boolean {
+  return NO_KEY_WORDS.some(w => [p.name, p.description, p.baseUrl].join(' ').toLowerCase().includes(w));
+}
+
 const AGENT_PROMPT = '帮我从内置免费 API 清单里挑一个最适合当前任务的永久免费 Provider，给出官方领取入口、免费限额、OpenAI 兼容 Base URL，并说明怎么在 GenHub 里配置。';
 
 function slugOf(name: string): string {
@@ -52,7 +62,7 @@ function providerIdOf(name: string): string {
   return `free-${slugOf(name) || 'provider'}`;
 }
 
-export default function FreeQuotaPanel({ providers, onClose, onImported, onToast }: Props) {
+export default function FreeQuotaPanel({ providers, freePriority, onPriorityChange, onClose, onImported, onToast }: Props) {
   const allProviders = useMemo(() => (freeData.providers as FreeProvider[]) || [], []);
   const [tab, setTab] = useState<'quota' | 'skill'>('quota');
   const [preset, setPreset] = useState<PresetKey>('all');
@@ -62,6 +72,9 @@ export default function FreeQuotaPanel({ providers, onClose, onImported, onToast
   const [keyDraft, setKeyDraft] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [imported, setImported] = useState<Record<string, boolean>>({});
+  const [checking, setChecking] = useState(false);
+  const [switching, setSwitching] = useState(false);
+  const autoAddedRef = useRef(false);
 
   const existingIds = useMemo(() => new Set(providers.map(p => p.id)), [providers]);
   const existingUrls = useMemo(
@@ -98,19 +111,70 @@ export default function FreeQuotaPanel({ providers, onClose, onImported, onToast
         icon: p.flag || '🆓',
         category: 'overseas',
       });
-      if (key) {
-        await invoke('set_provider_api_key', { providerId: id, apiKey: key });
+      const nokey = !key && isNoKeyVendor(p);
+      const effectiveKey = key || (nokey ? NO_KEY_TOKEN : '');
+      if (effectiveKey) {
+        await invoke('set_provider_api_key', { providerId: id, apiKey: effectiveKey });
       }
       if (p.models?.[0]?.id) {
         await invoke('set_provider_model', { providerId: id, modelName: p.models[0].id });
       }
       setImported(prev => ({ ...prev, [p.name]: true }));
-      onToast?.(`已导入 ${p.name}${key ? ' 并保存 API Key' : ''}，可在「一键配置」中选用`, 'success');
+      onToast?.(`已导入 ${p.name}${nokey ? '（免 Key 自动直连）' : key ? ' 并保存 API Key' : ''}，可在「一键配置」中选用`, 'success');
       onImported();
     } catch (e: any) {
       onToast?.(`导入失败: ${e?.message || e}`, 'error');
     } finally {
       setBusy(null);
+    }
+  };
+
+  // 补齐旧版本已导入但未写入占位令牌的免 Key Provider
+  useEffect(() => {
+    (async () => {
+      let n = 0;
+      for (const pv of providers) {
+        if (!pv.id.startsWith('free-') || pv.api_key) continue;
+        const src = allProviders.find(x => providerIdOf(x.name) === pv.id);
+        if (src && isNoKeyVendor(src)) {
+          try {
+            await invoke('set_provider_api_key', { providerId: pv.id, apiKey: NO_KEY_TOKEN });
+            n++;
+          } catch { /* 忽略单个失败 */ }
+        }
+      }
+      if (n > 0) onImported();
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleCheck = async () => {
+    setChecking(true);
+    try {
+      const r = await invoke<{
+        checked: number;
+        alive: string[];
+        removed: Array<{ name: string; reason: string }>;
+      }>('check_free_providers');
+      const msg = r.removed.length
+        ? `检测 ${r.checked} 家：可用 ${r.alive.length}，已自动删除失效 ${r.removed.length} 家（${r.removed.map(x => x.name).join('、')}）`
+        : `检测 ${r.checked} 家：全部可用（${r.alive.length}）`;
+      onToast?.(msg, r.removed.length ? 'error' : 'success');
+      onImported();
+    } catch (e: any) {
+      onToast?.(`检测失败: ${e?.message || e}`, 'error');
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const handleToggle = async (enabled: boolean) => {
+    setSwitching(true);
+    try {
+      await onPriorityChange(enabled);
+      onImported();
+    } finally {
+      setSwitching(false);
     }
   };
 
@@ -158,8 +222,20 @@ export default function FreeQuotaPanel({ providers, onClose, onImported, onToast
               </select>
             </div>
 
+            <div className="fq-switch-row">
+              <label className="fq-switch-label">
+                <input type="checkbox" className="fq-switch" checked={freePriority}
+                  disabled={switching} onChange={e => handleToggle(e.target.checked)} />
+                <span>免费额度优先</span>
+                <small>开启后优先启用免费 Provider 并暂停一键配置；免费全失效自动回退自有 Key</small>
+              </label>
+              <button className="fq-check-btn" disabled={checking} onClick={handleCheck}>
+                {checking ? '检测中…' : '🔍 检测失效'}
+              </button>
+            </div>
+
             <div className="fq-notice">
-              仅导入官方 Base URL 与模型配置，不代领、不共享 API Key。请到各厂商官网自行领取免费额度，限额与条款以官方文档为准。
+              仅导入官方 Base URL 与模型配置，不代领、不共享 API Key。需申请 Key 的厂商请点右侧超链到官网领取；免 Key 通道已自动接入。限额与条款以官方文档为准。
             </div>
 
             <div className="fq-list">
@@ -167,6 +243,7 @@ export default function FreeQuotaPanel({ providers, onClose, onImported, onToast
               {filtered.map(p => {
                 const done = isImported(p);
                 const open = expanded === p.name;
+                const noKey = /no key|no api key|no signup|anonymous|no account/i.test(p.description || '');
                 return (
                   <div className="fq-card" key={p.name}>
                     <div className="fq-card-top">
@@ -174,10 +251,11 @@ export default function FreeQuotaPanel({ providers, onClose, onImported, onToast
                         <span className="fq-flag">{p.flag || '🌐'}</span>
                         <strong>{p.name}</strong>
                         <span className="fq-tag">{p.category === 'provider_api' ? '官方 API' : '推理服务'}</span>
+                        {noKey && <span className="fq-tag fq-tag-free">免 Key</span>}
                         <span className="fq-count">{p.models?.length || 0} 模型</span>
                       </div>
                       <div className="fq-actions">
-                        <a className="fq-link" href={p.url} target="_blank" rel="noreferrer">官方领取 ↗</a>
+                        <a className="fq-link" href={p.url} target="_blank" rel="noreferrer">{noKey ? '免 Key 入口 ↗' : '申请 API Key ↗'}</a>
                         <button className={`fq-import${done ? ' done' : ''}`} disabled={done || busy === p.name} onClick={() => handleImport(p)}>
                           {done ? '已导入' : busy === p.name ? '导入中…' : '一键导入'}
                         </button>

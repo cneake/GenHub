@@ -511,6 +511,10 @@ pub fn run() {
             commands::provider::fetch_all_provider_models,
             commands::provider::fetch_provider_models_with_key,
             commands::provider::fetch_provider_models_detailed,
+            commands::provider::get_free_quota_priority,
+            commands::provider::set_free_quota_priority,
+            commands::provider::check_free_providers,
+            commands::provider::bootstrap_free_quota,
             // App control
             commands::provider::exit_app,
             commands::provider::hide_to_tray,

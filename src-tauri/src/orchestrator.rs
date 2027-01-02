@@ -89,10 +89,13 @@ async fn call_agent(db: Database, tool_id: &str, system: &str, user_msg: &str) -
         }
     };
 
-    let resp: reqwest::Response = match client
+    let mut req = client
         .post(&url)
-        .header("Content-Type", "application/json")
-        .header("Authorization", format!("Bearer {}", api_key))
+        .header("Content-Type", "application/json");
+    if !crate::db::is_no_key_token(&api_key) {
+        req = req.header("Authorization", format!("Bearer {}", api_key));
+    }
+    let resp: reqwest::Response = match req
         .json(&body)
         .send()
         .await

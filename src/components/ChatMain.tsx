@@ -2144,7 +2144,15 @@ export default function ChatMain({ toolId, session, sessions = [], onSessionChan
             disabled={!loading && (!input.trim() && pendingImages.length === 0)}
             title={loading ? '停止生成' : '发送'}
           >
-            {loading ? '⏹' : '↑'}
+            {loading ? (
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <rect x="5" y="5" width="14" height="14" rx="3" />
+              </svg>
+            ) : (
+              <svg width="20" height="18" viewBox="7 4 42 37" fill="currentColor" aria-hidden="true">
+                <path d="M28.5 4L49 41H44L28.5 34.5L13 41H8L28.5 4Z" />
+              </svg>
+            )}
           </button>
           {/* 截图/语音/文件 图标按钮，发送按钮右侧 */}
           <div className="cm-input-tools">

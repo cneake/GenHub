@@ -186,6 +186,37 @@ pub fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
     dot / denom
 }
 
+pub const NO_KEY_TOKEN: &str = "no-key";
+
+const FREE_APIS_JSON: &str = include_str!("../../src/data/free-llm-apis.json");
+
+pub(crate) fn default_model_for_free(p: &Provider) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(FREE_APIS_JSON).ok()?;
+    let target = p.name.trim().to_lowercase();
+    let base = p.base_url.trim().trim_end_matches('/').to_lowercase();
+    let arr = v.get("providers")?.as_array()?;
+    let pick = |item: &serde_json::Value| -> Option<String> {
+        let m = item.get("models")?.as_array()?.first()?;
+        m.get("id").or_else(|| m.get("name"))?.as_str().map(|s| s.to_string())
+    };
+    let mut fuzzy = None;
+    for item in arr {
+        let name = item.get("name").and_then(|x| x.as_str()).unwrap_or("").trim().to_lowercase();
+        let url = item.get("baseUrl").and_then(|x| x.as_str()).unwrap_or("").trim().trim_end_matches('/').to_lowercase();
+        if name == target || (!base.is_empty() && !url.is_empty() && base == url) {
+            return pick(item);
+        }
+        if name.len() >= 4 && (target.contains(&name) || name.contains(&target)) && fuzzy.is_none() {
+            fuzzy = pick(item);
+        }
+    }
+    fuzzy
+}
+
+pub fn is_no_key_token(k: &str) -> bool {
+    k.trim() == NO_KEY_TOKEN
+}
+
 impl Database {
     pub fn init(app_handle: &AppHandle) -> Result<Self, String> {
         let app_data_dir = app_handle
@@ -628,8 +659,10 @@ impl Database {
 
     pub fn add_provider(&self, id: String, name: String, base_url: String, icon: String, category: String) -> Result<(), String> {
         let conn = self.conn.lock().unwrap();
+        // ON CONFLICT 仅更新基础信息，保留已有 api_key / pricing / enabled，避免重复导入抹掉 Key
         conn.execute(
-            "INSERT OR REPLACE INTO providers (id, name, base_url, icon, category) VALUES (?1, ?2, ?3, ?4, ?5)",
+            "INSERT INTO providers (id, name, base_url, icon, category) VALUES (?1, ?2, ?3, ?4, ?5) \
+             ON CONFLICT(id) DO UPDATE SET name=excluded.name, base_url=excluded.base_url, icon=excluded.icon, category=excluded.category",
             params![id, name, base_url, icon, category],
         ).map(|_| ()).map_err(|e| e.to_string())
     }
@@ -694,6 +727,7 @@ impl Database {
 
     pub fn delete_provider(&self, provider_id: &str) -> Result<(), String> {
         let conn = self.conn.lock().unwrap();
+        conn.execute("UPDATE cli_tools SET active_provider_id = NULL WHERE active_provider_id = ?1", params![provider_id]).map(|_| ()).map_err(|e| e.to_string())?;
         conn.execute("DELETE FROM tool_provider_configs WHERE provider_id = ?1", params![provider_id]).map(|_| ()).map_err(|e| e.to_string())?;
         conn.execute("DELETE FROM providers WHERE id = ?1", params![provider_id]).map(|_| ()).map_err(|e| e.to_string())
     }
@@ -737,7 +771,7 @@ impl Database {
             }),
         ).map_err(|e| format!("Provider {} not found: {}", provider_id, e))?;
         let tool_name: String = conn.query_row("SELECT name FROM cli_tools WHERE id = ?1", params![tool_id], |row| row.get(0)).map_err(|e| e.to_string())?;
-        let api_key = provider.api_key.unwrap_or_default();
+        let api_key = provider.api_key.clone().unwrap_or_default();
 
         // 确保 tool_provider_configs 中有记录，设置默认 model_mapping
         let default_models: std::collections::HashMap<&str, &str> = [
@@ -762,7 +796,13 @@ impl Database {
             ("volcengine", "doubao-seed-2-0-pro-260215"),
         ].iter().cloned().collect();
 
-        let model = default_models.get(provider_id).unwrap_or(&"gpt-3.5-turbo");
+        let free_model = if provider_id.starts_with("free-") {
+            default_model_for_free(&provider)
+        } else { None };
+        let model = free_model.as_deref()
+            .or_else(|| default_models.get(provider_id).map(|s| *s))
+            .unwrap_or("gpt-3.5-turbo")
+            .to_string();
         let model_mapping = serde_json::json!({"default": model}).to_string();
 
         conn.execute(
@@ -771,7 +811,7 @@ impl Database {
         ).map_err(|e| e.to_string())?;
 
         drop(conn);
-        super::config_writer::write_config(tool_id, &provider.base_url, &api_key, model).map_err(|e| format!("写入配置失败: {}", e))?;
+        super::config_writer::write_config(tool_id, &provider.base_url, &api_key, &model).map_err(|e| format!("写入配置失败: {}", e))?;
         log::info!("切换 {} 的 Provider 为: {}", tool_name, provider.name);
         Ok(provider.name)
     }

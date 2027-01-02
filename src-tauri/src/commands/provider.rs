@@ -3,7 +3,7 @@ use crate::db::{self, Database};
 use crate::usage::{self, ToolUsage};
 use tauri::Manager;
 use tauri::Emitter;
-use serde::Serialize;
+use serde::{Serialize, Deserialize};
 use serde_json;
 use reqwest;
 
@@ -689,3 +689,361 @@ pub fn is_window_maximized(app: tauri::AppHandle) -> Result<bool, String> {
     }
 }
 
+
+// ===== 免费额度巡检与自动优先级切换 =====
+const FREE_PREFIX: &str = "free-";
+
+const KEY_FREE_PRIORITY: &str = "free_quota_priority";
+const KEY_FREE_FALLBACK: &str = "free_quota_fallback_map";
+
+const NO_KEY_WORDS: [&str; 9] = [
+    "ovhcloud", "kilo", "llm7", "derouter", "no key", "no api key", "no signup", "anonymous", "no account",
+];
+
+fn is_usable_free(p: &db::Provider) -> bool {
+    if !p.id.starts_with(FREE_PREFIX) {
+        return false;
+    }
+    let has_key = p.api_key.as_deref().map(|k| !k.trim().is_empty()).unwrap_or(false);
+    if has_key {
+        return true;
+    }
+    let blob = format!("{} {} {}", p.name, p.base_url, p.category).to_lowercase();
+    NO_KEY_WORDS.iter().any(|w| blob.contains(w))
+}
+
+#[derive(Serialize)]
+pub struct FreeCheckItem {
+    pub id: String,
+    pub name: String,
+    pub reason: String,
+}
+
+#[derive(Serialize)]
+pub struct FreeCheckResult {
+    pub checked: usize,
+    pub alive: Vec<String>,
+    pub removed: Vec<FreeCheckItem>,
+    pub active_free_id: Option<String>,
+}
+
+async fn probe_free_provider(p: &db::Provider) -> Result<(), String> {
+    if p.base_url.contains('{') {
+        return Ok(()); // 含占位符的端点跳过探测，避免误判
+    }
+    let base = p.base_url.trim_end_matches('/');
+    let client = reqwest::Client::new();
+    let timeout = std::time::Duration::from_secs(8);
+    if let Some(key) = p.api_key.as_deref()
+        .filter(|s| !s.trim().is_empty() && !db::is_no_key_token(s))
+    {
+        let resp = client
+            .get(format!("{}/models", base))
+            .header("Authorization", format!("Bearer {}", key))
+            .timeout(timeout)
+            .send()
+            .await
+            .map_err(|e| format!("网络失败: {}", e))?;
+        let st = resp.status();
+        if !st.is_success() {
+            return Err(format!("HTTP {}", st.as_u16()));
+        }
+        return Ok(());
+    }
+    let body = serde_json::json!({
+        "model": "auto",
+        "messages": [{"role": "user", "content": "hi"}],
+        "max_tokens": 1
+    });
+    let resp = client
+        .post(format!("{}/chat/completions", base))
+        .json(&body)
+        .timeout(timeout)
+        .send()
+        .await
+        .map_err(|e| format!("网络失败: {}", e))?;
+    let st = resp.status();
+    if !st.is_success() {
+        return Err(format!("HTTP {}", st.as_u16()));
+    }
+    Ok(())
+}
+
+fn free_priority_enabled(db: &Database) -> bool {
+    db.get_setting(KEY_FREE_PRIORITY)
+        .ok()
+        .flatten()
+        .as_deref()
+        == Some("1")
+}
+
+fn apply_free_priority(enabled: bool, db: &Database, alive: Option<&[String]>) -> Result<String, String> {
+    let tools = db.get_cli_tools()?;
+    let all = db.get_providers()?;
+    if enabled {
+        // 存量免 Key Provider 若未写入占位令牌，补齐后再激活，避免触发"未配置 API Key"
+        for p in &all {
+            if is_usable_free(p) && p.api_key.as_deref().map(|k| k.trim().is_empty()).unwrap_or(true) {
+                let _ = db.set_provider_api_key(&p.id, db::NO_KEY_TOKEN);
+            }
+        }
+        let all = db.get_providers()?;
+        let mut fallback = serde_json::Map::new();
+        for t in &tools {
+            if let Some(pid) = &t.active_provider_id {
+                if !pid.starts_with(FREE_PREFIX) {
+                    fallback.insert(t.id.clone(), serde_json::Value::String(pid.clone()));
+                }
+            }
+        }
+        if !fallback.is_empty() {
+            db.set_setting(KEY_FREE_FALLBACK, &serde_json::Value::Object(fallback).to_string())?;
+        }
+        let cand: Vec<&db::Provider> = all
+            .iter()
+            .filter(|p| is_usable_free(p)
+                && alive.map(|a| a.contains(&p.id)).unwrap_or(true))
+            .collect();
+        let chosen = cand
+            .iter()
+            .find(|p| p.api_key.as_deref().map(|k| !k.trim().is_empty()).unwrap_or(false))
+            .or_else(|| cand.first());
+        if let Some(c) = chosen {
+            // 免费 Provider 被清理过 tool_provider_configs 时自动补回默认模型
+            if let Some(model) = db::default_model_for_free(c) {
+                let _ = db.set_provider_model(&c.id, &model);
+            }
+            let mut n = 0usize;
+            for t in &tools {
+                if db.activate_provider_for_tool(&t.id, &c.id).is_ok() {
+                    n += 1;
+                }
+            }
+            db.set_setting(KEY_FREE_PRIORITY, "1")?;
+            Ok(format!("已启用免费额度优先：{}（{} 个工具）", c.name, n))
+        } else {
+            // 无可用免费额度，自动切回一键配置
+            let _ = apply_free_priority(false, db, None);
+            Ok("暂无可用免费额度，已自动切回一键配置".to_string())
+        }
+    } else {
+        let fallback: std::collections::HashMap<String, String> = db
+            .get_setting(KEY_FREE_FALLBACK)
+            .ok()
+            .flatten()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        let default_non_free = all
+            .iter()
+            .find(|p| !p.id.starts_with(FREE_PREFIX))
+            .map(|p| p.id.clone());
+        let mut n = 0usize;
+        for t in &tools {
+            let target = fallback
+                .get(&t.id)
+                .cloned()
+                .or_else(|| default_non_free.clone());
+            if let Some(pid) = target {
+                if all.iter().any(|p| p.id == pid)
+                    && db.activate_provider_for_tool(&t.id, &pid).is_ok()
+                {
+                    n += 1;
+                }
+            }
+        }
+        db.set_setting(KEY_FREE_PRIORITY, "0")?;
+        Ok(format!("已关闭免费额度优先，恢复自有 Key（{} 个工具）", n))
+    }
+}
+
+const KEY_FREE_BOOTSTRAP: &str = "free_quota_bootstrap_done";
+const FREE_APIS_JSON: &str = include_str!("../../../src/data/free-llm-apis.json");
+
+#[derive(Deserialize)]
+struct FreeApiEntry {
+    name: String,
+    description: Option<String>,
+    #[serde(rename = "baseUrl")]
+    base_url: String,
+    models: Option<Vec<serde_json::Value>>,
+}
+
+#[derive(Deserialize)]
+struct FreeApiData {
+    providers: Vec<FreeApiEntry>,
+}
+
+#[derive(Serialize)]
+pub struct FreeBootstrapResult {
+    pub checked: usize,
+    pub usable: Vec<String>,
+    pub activated: Option<String>,
+    pub removed: Vec<String>,
+}
+
+fn slug_of(s: &str) -> String {
+    let mut out = String::new();
+    let mut dash = false;
+    for c in s.to_lowercase().chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c);
+            dash = false;
+        } else if !dash && !out.is_empty() {
+            out.push('-');
+            dash = true;
+        }
+    }
+    out.trim_matches('-').to_string()
+}
+
+fn first_model_of(e: &FreeApiEntry) -> Option<String> {
+    e.models.as_ref()?.first()
+        .and_then(|m| m.get("id").or_else(|| m.get("name")))
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+}
+
+async fn probe_candidate(base_url: &str, model: &str) -> Result<(), String> {
+    let base = base_url.trim().trim_end_matches('/');
+    let client = reqwest::Client::new();
+    let body = serde_json::json!({
+        "model": model,
+        "messages": [{"role": "user", "content": "hi"}],
+        "max_tokens": 1
+    });
+    let resp = client
+        .post(format!("{}/chat/completions", base))
+        .json(&body)
+        .timeout(std::time::Duration::from_secs(8))
+        .send()
+        .await
+        .map_err(|e| format!("网络失败: {}", e))?;
+    if !resp.status().is_success() {
+        return Err(format!("HTTP {}", resp.status().as_u16()));
+    }
+    let v: serde_json::Value = resp.json().await.map_err(|e| format!("解析失败: {}", e))?;
+    if v.get("choices").and_then(|c| c.as_array()).map(|a| !a.is_empty()).unwrap_or(false) {
+        Ok(())
+    } else {
+        Err("响应无有效 choices".to_string())
+    }
+}
+
+/// 首次启动自检：探活内置免 Key 免费 Provider，只填入并启用实测可用者
+#[tauri::command]
+pub async fn bootstrap_free_quota(
+    db: tauri::State<'_, Database>,
+) -> Result<FreeBootstrapResult, String> {
+    if db.get_setting(KEY_FREE_BOOTSTRAP).ok().flatten().as_deref() == Some("1") {
+        return Ok(FreeBootstrapResult { checked: 0, usable: vec![], activated: None, removed: vec![] });
+    }
+    let data: FreeApiData = serde_json::from_str(FREE_APIS_JSON).map_err(|e| e.to_string())?;
+    let nokey: Vec<&FreeApiEntry> = data.providers.iter().filter(|p| {
+        let blob = format!("{} {} {}", p.name, p.description.as_deref().unwrap_or(""), p.base_url).to_lowercase();
+        NO_KEY_WORDS.iter().any(|w| blob.contains(w))
+    }).collect();
+
+    let mut usable: Vec<(String, String, String, String)> = Vec::new();
+    let mut removed = Vec::new();
+    for e in &nokey {
+        let Some(model) = first_model_of(e) else { continue; };
+        let id = format!("free-{}", slug_of(&e.name));
+        if probe_candidate(&e.base_url, &model).await.is_ok() {
+            usable.push((id, e.name.clone(), e.base_url.clone(), model));
+        } else if db.get_provider_by_id(&id).is_ok() {
+            let _ = db.delete_provider(&id);
+            removed.push(e.name.clone());
+        }
+    }
+
+    for (id, name, base, model) in &usable {
+        let _ = db.add_provider(id.clone(), name.clone(), base.clone(), "🆓".into(), "overseas".into());
+        let empty_key = db.get_provider_by_id(id).ok()
+            .and_then(|p| p.api_key)
+            .map(|k| k.trim().is_empty())
+            .unwrap_or(true);
+        if empty_key {
+            let _ = db.set_provider_api_key(id, db::NO_KEY_TOKEN);
+        }
+        let _ = db.set_provider_model(id, model);
+    }
+
+    let alive: Vec<String> = usable.iter().map(|x| x.0.clone()).collect();
+    if !alive.is_empty() {
+        let _ = apply_free_priority(true, &db, Some(&alive));
+    }
+    let activated = db.get_cli_tools().ok().and_then(|ts| ts.first().and_then(|t| t.active_provider_id.clone()))
+        .filter(|id| id.starts_with(FREE_PREFIX));
+    let _ = db.set_setting(KEY_FREE_BOOTSTRAP, "1");
+    Ok(FreeBootstrapResult {
+        checked: nokey.len(),
+        usable: alive,
+        activated,
+        removed,
+    })
+}
+
+#[tauri::command]
+pub fn get_free_quota_priority(db: tauri::State<'_, Database>) -> Result<bool, String> {
+    Ok(free_priority_enabled(&db))
+}
+
+#[tauri::command]
+pub fn set_free_quota_priority(
+    enabled: bool,
+    db: tauri::State<'_, Database>,
+) -> Result<String, String> {
+    apply_free_priority(enabled, &db, None)
+}
+
+/// 巡检所有免费 Provider：明确 4xx 失效的自动删除；免费全失效时自动切回一键配置
+#[tauri::command]
+pub async fn check_free_providers(
+    db: tauri::State<'_, Database>,
+) -> Result<FreeCheckResult, String> {
+    let all = db.get_providers()?;
+    let free: Vec<db::Provider> = all
+        .into_iter()
+        .filter(|p| p.id.starts_with(FREE_PREFIX))
+        .collect();
+    let mut alive = Vec::new();
+    let mut removed = Vec::new();
+    for p in &free {
+        if !is_usable_free(p) {
+            continue; // 未填 Key 的厂商只是未配置，不判失效、不删除
+        }
+        match probe_free_provider(p).await {
+            Ok(()) => alive.push(p.id.clone()),
+            Err(e) => {
+                let code = e.strip_prefix("HTTP ").and_then(|s| s.parse::<u16>().ok());
+                if let Some(c) = code {
+                    if (400..500).contains(&c) {
+                        db.delete_provider(&p.id)?;
+                        removed.push(FreeCheckItem {
+                            id: p.id.clone(),
+                            name: p.name.clone(),
+                            reason: e.clone(),
+                        });
+                        continue;
+                    }
+                }
+                alive.push(p.id.clone()); // 网络/超时不误删
+            }
+        }
+    }
+    let mut active_free_id = None;
+    if free_priority_enabled(&db) {
+        let _ = apply_free_priority(true, &db, Some(&alive));
+        active_free_id = db
+            .get_cli_tools()?
+            .first()
+            .and_then(|t| t.active_provider_id.clone())
+            .filter(|id| id.starts_with(FREE_PREFIX));
+    }
+    Ok(FreeCheckResult {
+        checked: free.iter().filter(|p| is_usable_free(p)).count(),
+        alive,
+        removed,
+        active_free_id,
+    })
+}

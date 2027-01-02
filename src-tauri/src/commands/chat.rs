@@ -790,10 +790,13 @@ pub(crate) async fn post_chat_with_retry(
 ) -> Result<reqwest::Response, String> {
     let mut attempt = 0u32;
     loop {
-        let resp = client
+        let mut req = client
             .post(url)
-            .header("Content-Type", "application/json")
-            .header("Authorization", format!("Bearer {}", api_key))
+            .header("Content-Type", "application/json");
+        if !db::is_no_key_token(api_key) {
+            req = req.header("Authorization", format!("Bearer {}", api_key));
+        }
+        let resp = req
             .json(body)
             .send()
             .await;
